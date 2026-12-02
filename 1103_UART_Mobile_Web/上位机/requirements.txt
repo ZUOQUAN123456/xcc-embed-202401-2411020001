@@ -1,0 +1,5 @@
+# 上位机依赖
+#
+# 只接真实串口时才需要 pyserial；--demo 演示模式只用标准库，无需安装任何包。
+# 安装：py -m pip install -r requirements.txt
+pyserial>=3.5

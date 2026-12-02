@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>温湿度监测</title>
+<style>
+  :root{
+    --bg:#f2f4f7; --card:#fff; --text:#22303f; --muted:#7b8794;
+    --ok:#1f8a4c; --warn:#c07a00; --bad:#c0392b; --line:#e3e8ee;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:520px;margin:0 auto;padding:16px 14px 28px}
+  header{display:flex;align-items:baseline;justify-content:space-between;margin:6px 2px 14px}
+  header h1{font-size:19px;margin:0;letter-spacing:.5px}
+  header .sub{font-size:12px;color:var(--muted)}
+  .card{background:var(--card);border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(20,40,60,.06);margin-bottom:12px;
+        overflow-wrap:anywhere;word-break:break-word}
+  .row{display:flex;gap:12px}
+  .metric{flex:1;text-align:center}
+  .metric .v{font-size:38px;font-weight:600;line-height:1.1}
+  .metric .u{font-size:14px;color:var(--muted);margin-left:2px}
+  .metric .k{font-size:12px;color:var(--muted);margin-top:6px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{font-size:12px;padding:4px 10px;border-radius:999px;background:#eef1f5;color:#4a5a6a}
+  .chip.ok{background:#e6f4ea;color:var(--ok)}
+  .chip.warn{background:#fdf1de;color:var(--warn)}
+  .chip.bad{background:#fdecea;color:var(--bad)}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.5}
+  .bar{display:flex;gap:10px;align-items:center;margin-top:14px}
+  button{flex:1;border:0;border-radius:10px;padding:12px;font-size:15px;font-weight:600;
+         background:#17375e;color:#fff;cursor:pointer}
+  button:active{transform:scale(.99)}
+  button:disabled{background:#9aa8b8}
+  .sync{font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.55;min-height:20px}
+  .sync.ok{color:var(--ok)} .sync.bad{color:var(--bad)}
+  canvas{width:100%;height:96px;display:block}
+  .list{font-size:12px;color:var(--muted);line-height:1.7;max-height:132px;overflow:auto}
+  .list b{color:#3c4c5c;font-weight:600}
+  footer{text-align:center;font-size:11px;color:#9aa5b1;margin-top:18px;line-height:1.6}
+  .demo{background:#8a5a00;color:#fff;font-size:12px;padding:8px 12px;border-radius:10px;
+        margin-bottom:12px;line-height:1.45}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="demo" id="demo-banner" style="display:none">演示数据 · 内置模拟器运行中，<b>不是实板测量结果</b>，不能作为实板验收证据</div>
+  <header>
+    <h1>温湿度监测</h1>
+    <span class="sub" id="clock">--:--:--</span>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <div class="metric"><div><span class="v" id="temp">--</span><span class="u">℃</span></div><div class="k">温度</div></div>
+      <div class="metric"><div><span class="v" id="hum">--</span><span class="u">%</span></div><div class="k">相对湿度</div></div>
+    </div>
+    <div class="chips">
+      <span class="chip" id="c-conn">连接：--</span>
+      <span class="chip" id="c-sensor">采集：--</span>
+      <span class="chip" id="c-fresh">数据：--</span>
+      <span class="chip" id="c-seq">序号 --</span>
+      <span class="chip" id="c-time">TIME：--</span>
+    </div>
+    <div class="hint" id="hint">等待设备上报…</div>
+    <div class="bar">
+      <button id="btn-sync">电脑时间校时</button>
+    </div>
+    <div class="sync" id="sync">校时状态：尚未执行</div>
+  </div>
+
+  <div class="card">
+    <canvas id="chart" width="960" height="192"></canvas>
+    <div class="hint" id="chart-hint">最近样本趋势（最多保留 180 条）</div>
+  </div>
+
+  <div class="card">
+    <div class="list" id="list">暂无历史样本</div>
+  </div>
+
+  <footer>数据来自电脑上位机缓存，手机不直连开发板<br>过期判定：超过 7 s 没有新的有效样本</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let syncBusy = false;
+
+function chip(el, text, level){
+  el.textContent = text;
+  el.className = 'chip' + (level ? ' ' + level : '');
+}
+
+function draw(history){
+  const c = $('chart'), ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.clearRect(0,0,W,H);
+  if(!history || history.length < 2){
+    ctx.fillStyle = '#b6c0cb'; ctx.font = '26px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('样本不足，暂不绘制趋势', W/2, H/2);
+    return;
+  }
+  const t = history.map(x => x.temp), h = history.map(x => x.hum);
+  const lo = Math.min(...t) - 1, hi = Math.max(...t) + 1;
+  const pl = 8, pr = 8, pt = 10, pb = 10;
+  const X = i => pl + (W - pl - pr) * i / (history.length - 1);
+  const Y = v => H - pb - (H - pt - pb) * (v - lo) / (hi - lo || 1);
+  ctx.strokeStyle = '#dfe6ee'; ctx.lineWidth = 2;
+  for(let k=0;k<=3;k++){
+    const y = pt + (H - pt - pb) * k / 3;
+    ctx.beginPath(); ctx.moveTo(pl, y); ctx.lineTo(W-pr, y); ctx.stroke();
+  }
+  ctx.strokeStyle = '#17375e'; ctx.lineWidth = 3; ctx.beginPath();
+  t.forEach((v,i)=> i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)));
+  ctx.stroke();
+  ctx.fillStyle = '#17375e';
+  ctx.beginPath(); ctx.arc(X(t.length-1), Y(t[t.length-1]), 5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#8b97a4'; ctx.font = '22px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('温度 ' + t[t.length-1].toFixed(1) + '℃', pl + 4, pt + 24);
+}
+
+async function poll(){
+  try{
+    const r = await fetch('/api/data', {cache:'no-store'});
+    const d = await r.json();
+    $('demo-banner').style.display = d.demo ? 'block' : 'none';
+    $('clock').textContent = d.server_time || '--:--:--';
+    if(d.sample){
+      $('temp').textContent = d.sample.temp.toFixed(1);
+      $('hum').textContent = d.sample.hum.toFixed(1);
+      $('c-seq').textContent = '序号 ' + d.sample.seq;
+    }
+    chip($('c-conn'), '连接:' + (d.connected ? '在线' : '断开'), d.connected ? 'ok' : 'bad');
+    chip($('c-sensor'), '采集:' + (d.sensor_status === 'OK' ? '正常' : d.sensor_status === 'ERR' ? '错误' : '未知'),
+         d.sensor_status === 'OK' ? 'ok' : d.sensor_status === 'ERR' ? 'bad' : '');
+    const lt = d.last_time;
+    chip($('c-time'), 'TIME:' + (lt ? lt.result : '--'),
+         lt ? (lt.result === 'OK' ? 'ok' : 'warn') : '');
+    if(d.stale){
+      chip($('c-fresh'), '数据:已过期', 'bad');
+    }else{
+      chip($('c-fresh'), '数据:' + (d.age_s != null ? d.age_s.toFixed(0) + ' s 前' : '等待中'), 'ok');
+    }
+    if(!d.connected){
+      $('hint').textContent = '串口已断开：保留最后一次有效读数，等待恢复。';
+    }else if(d.sensor_status === 'ERR'){
+      $('hint').textContent = '传感器上报错误：显示的是最后一次有效读数，不是本次采集值。';
+    }else if(d.stale){
+      $('hint').textContent = '超过 7 s 没有新的有效样本：数字可能已不代表当前环境。';
+    }else{
+      $('hint').textContent = '最后有效样本时间 ' + (d.last_update || '--');
+    }
+    draw(d.history || []);
+    const s = d.sync || {};
+    if(s.state && s.state !== 'idle'){
+      const map = {probing:'探测边界中', repairing:'补齐字节中', sending:'发送日期包', done:'完成', failed:'失败'};
+      let head = '校时：' + (map[s.state] || s.state);
+      if(s.n != null) head += '（探测 N=' + s.n + '，补齐 ' + (s.pad ?? 0) + '）';
+      $('sync').innerHTML = head + (s.message ? '<br>' + s.message : '');
+      $('sync').className = 'sync ' + (s.state === 'done' ? 'ok' : s.state === 'failed' ? 'bad' : '');
+      syncBusy = s.state === 'probing' || s.state === 'repairing' || s.state === 'sending';
+    }
+    $('btn-sync').disabled = syncBusy;
+    const hist = (d.history || []).slice(-8).reverse();
+    $('list').innerHTML = hist.length
+      ? hist.map(x => `<div><b>${x.t}</b>　${x.temp.toFixed(1)} ℃　${x.hum.toFixed(1)} %</div>`).join('')
+      : '暂无历史样本';
+  }catch(e){
+    $('hint').textContent = '无法连接上位机服务：' + e;
+    chip($('c-conn'), '连接:服务不可达', 'bad');
+  }
+}
+
+$('btn-sync').addEventListener('click', async () => {
+  try{
+    const r = await fetch('/api/sync', {method:'POST'});
+    const d = await r.json();
+    $('sync').textContent = '校时状态：' + d.message;
+    $('sync').className = 'sync';
+  }catch(e){
+    $('sync').textContent = '校时请求失败：' + e;
+    $('sync').className = 'sync bad';
+  }
+});
+
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+﻿启动参数与命令（照抄即可）
+==========================
+1) 演示模式（无硬件，内置设备模拟器）
+   cd 上位机
+   py server.py --demo --interval 2.0 --port 8765
+
+2) 真实串口（先 pip install -r requirements.txt，并关掉串口助手）
+   py server.py --serial COM3 --baud 115200 --port 8765
+
+3) 设备走 TCP（下一阶段 ESP/Wi-Fi 网关）
+   py server.py --tcp 9000 --port 8765
+   py ..\工具\device_sim_tcp.py --port 9000            (没有 ESP 时用模拟器)
+   py ..\工具\device_sim_tcp.py --port 9000 --offset 3 (制造 3 字节残留)
+
+4) 端口说明
+   9000  设备/ESP 主动连入的 TCP 入口（连入方是设备 IP）
+   8765  手机访问的 HTTP，绑定 0.0.0.0（电脑 IP + 8765）
+   8766  只绑 127.0.0.1 的 HTTP，用于"先本机、再手机"分层排错（--http2 0 可关）
+
+5) 自动回归 / 软件验收
+   cd 上位机   && py test_chain.py           (18 项)
+   cd ..\验收  && py run_acceptance.py       (T1-T10 + 修订版，14 项，生成验收记录)
+
+6) Keil 工程
+   打开 Keil工程\ZUOQUAN_LAB\ZUOQUAN_LAB.uvprojx → Build
+   命令行： "D:\Keil_v5\UV4\UV4.exe" -r "…\ZUOQUAN_LAB.uvprojx" -o build.log
+   记得把 Core\main.c 里的 DEMO_ENV 改成 0，接真实 DHT11 读数
+
+7) 调试接口（仅演示模式）
+   POST /api/sync                      发起校时（202 = 已排队，成功看 sync.result）
+   POST /api/debug/fault?on=1/0        传感器故障（T7）
+   POST /api/debug/offset?n=0..6       注入 N 字节残留（七字节错位）
+   POST /api/debug/link?on=1/0         断开/恢复（T9）
+   POST /api/debug/badtime             非法完整日期（T6）
+   POST /api/debug/send?hex=000C02...  下发任意字节（做 0xFF vs 0x00 对照）

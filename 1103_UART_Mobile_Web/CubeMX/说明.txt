@@ -1,0 +1,14 @@
+﻿CubeMX 工程说明
+===============
+ZUOQUAN.ioc 是老师给的模板：STM32F407ZET6 / LQFP144 / HSE 8 MHz -> 168 MHz，
+只配了 SWD(PA13/PA14)、PF0(L1 输出)、SysTick，**没有** USART1、TIM6、TIM7、FSMC、PC13( DHT11 )。
+本实验需要的外设：
+
+  USART1   PA9(TX) / PA10(RX)  115200 8N1  Asynchronous  NVIC 使能 USART1 全局中断
+  DHT11    PC13                GPIO 输入/输出（单总线，按自己驱动时序）
+  LCD      FSMC 并行接口        （用老师参考工程里的 LCD 初始化与驱动）
+  TIM6     1 ms 基础定时        软件时钟走时（proto_tick_1ms）
+  TIM7     1 kHz 更新中断       数码管扫描
+  按键     按板载原理图         调时
+
+接到本包协议模块的位置见 ..\固件\protocol_port.c 顶部注释。
